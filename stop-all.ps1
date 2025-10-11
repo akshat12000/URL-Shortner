@@ -1,6 +1,6 @@
 # URL Shortener - Stop All Services Script
 
-Write-Host "🛑 Stopping all URL Shortener services..." -ForegroundColor Red
+Write-Host "Stopping all URL Shortener services..." -ForegroundColor Red
 Write-Host ""
 
 # Find and stop processes on our ports
@@ -15,13 +15,13 @@ foreach ($port in $ports) {
                 $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
                 if ($process) {
                     Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
-                    Write-Host "✅ Stopped $($process.ProcessName) on port $port (PID: $processId)" -ForegroundColor Green
+                    Write-Host "Stopped $($process.ProcessName) on port $port (PID: $processId)" -ForegroundColor Green
                 }
             }
         }
     }
     catch {
-        Write-Host "ℹ️  No process running on port $port" -ForegroundColor Gray
+        Write-Host "No process running on port $port" -ForegroundColor Gray
     }
 }
 
@@ -34,13 +34,13 @@ foreach ($processName in $processNames) {
             $process.MainWindowTitle -like "*Load-Balancer*" -or 
             $process.MainWindowTitle -like "*Frontend*") {
             Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-            Write-Host "✅ Stopped $($process.ProcessName) (PID: $($process.Id))" -ForegroundColor Green
+            Write-Host "Stopped $($process.ProcessName) (PID: $($process.Id))" -ForegroundColor Green
         }
     }
 }
 
 Write-Host ""
-Write-Host "🔄 All URL Shortener services have been stopped!" -ForegroundColor Yellow
+Write-Host "All URL Shortener services have been stopped!" -ForegroundColor Yellow
 Write-Host ""
 
 Read-Host "Press Enter to continue"

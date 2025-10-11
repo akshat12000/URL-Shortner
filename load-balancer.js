@@ -38,6 +38,23 @@ const checkBackendHealth = async (backend) => {
   }
 };
 
+// Get cache statistics from a backend server
+const getBackendCacheStats = async (backend) => {
+  try {
+    const fetch = (await import('node-fetch')).default;
+    const response = await fetch(`${backend.url}/cache/stats`, { 
+      method: 'GET',
+      timeout: 2000 
+    });
+    if (response.ok) {
+      return await response.json();
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+};
+
 // Get healthy backends
 const getHealthyBackends = async () => {
   const healthyBackends = [];
@@ -67,17 +84,79 @@ app.get('/health', (req, res) => {
 // Load balancer status endpoint
 app.get('/status', async (req, res) => {
   const healthyBackends = await getHealthyBackends();
-  res.json({
-    loadBalancer: 'healthy',
-    totalBackends: backends.length,
-    healthyBackends: healthyBackends.length,
-    backends: await Promise.all(
-      backends.map(async (backend) => ({
+  
+  // Get cache statistics from all backends
+  const backendDetails = await Promise.all(
+    backends.map(async (backend) => {
+      const isHealthy = await checkBackendHealth(backend);
+      const cacheStats = isHealthy ? await getBackendCacheStats(backend) : null;
+      
+      return {
         name: backend.name,
         url: backend.url,
-        healthy: await checkBackendHealth(backend)
-      }))
-    )
+        healthy: isHealthy,
+        cache: cacheStats ? {
+          hitRate: cacheStats.cacheStats.hitRate,
+          totalRequests: cacheStats.cacheStats.totalRequests,
+          cachedItems: cacheStats.cacheStats.size,
+          capacity: cacheStats.cacheStats.capacity
+        } : null
+      };
+    })
+  );
+
+  // Calculate overall cache statistics
+  const totalCacheRequests = backendDetails
+    .filter(b => b.cache)
+    .reduce((sum, b) => sum + b.cache.totalRequests, 0);
+  
+  const totalCacheHits = backendDetails
+    .filter(b => b.cache)
+    .reduce((sum, b) => {
+      const hitRate = parseFloat(b.cache.hitRate.replace('%', ''));
+      return sum + (b.cache.totalRequests * hitRate / 100);
+    }, 0);
+
+  const overallHitRate = totalCacheRequests > 0 
+    ? ((totalCacheHits / totalCacheRequests) * 100).toFixed(2) + '%' 
+    : '0%';
+
+  res.json({
+    loadBalancer: 'healthy',
+    timestamp: new Date().toISOString(),
+    totalBackends: backends.length,
+    healthyBackends: healthyBackends.length,
+    cacheOverview: {
+      overallHitRate: overallHitRate,
+      totalRequests: totalCacheRequests,
+      totalCachedItems: backendDetails
+        .filter(b => b.cache)
+        .reduce((sum, b) => sum + b.cache.cachedItems, 0)
+    },
+    backends: backendDetails
+  });
+});
+
+// Cache statistics endpoint for all backends
+app.get('/cache/overview', async (req, res) => {
+  const cacheDetails = await Promise.all(
+    backends.map(async (backend) => {
+      const isHealthy = await checkBackendHealth(backend);
+      const cacheStats = isHealthy ? await getBackendCacheStats(backend) : null;
+      
+      return {
+        server: backend.name,
+        url: backend.url,
+        healthy: isHealthy,
+        cacheStats: cacheStats ? cacheStats.cacheStats : null,
+        cachedUrls: cacheStats ? cacheStats.cachedUrls : []
+      };
+    })
+  );
+
+  res.json({
+    timestamp: new Date().toISOString(),
+    backends: cacheDetails
   });
 });
 

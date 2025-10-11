@@ -11,6 +11,7 @@ router.post('/shorten', async (req, res) => {
   const baseUrl = process.env.BASE_URL || 'http://localhost:5000';
   const serverPort = process.argv[2] || process.env.PORT || 5000;
   const serverName = `Backend-Server-${serverPort}`;
+  const urlCache = req.app.locals.urlCache;
 
   // Check if originalUrl is valid
   if (!originalUrl) {
@@ -22,10 +23,17 @@ router.post('/shorten', async (req, res) => {
     let url = await Url.findOne({ originalUrl });
 
     if (url) {
+      // Cache the existing URL if not already cached
+      if (!urlCache.has(url.urlCode)) {
+        urlCache.set(url.urlCode, url.toObject());
+        console.log(`${serverName}: Cached existing URL ${url.urlCode}`);
+      }
+      
       // Add server info to existing URL response
       return res.json({
         ...url.toObject(),
-        servedBy: serverName
+        servedBy: serverName,
+        cached: urlCache.has(url.urlCode)
       });
     }
 
@@ -42,10 +50,15 @@ router.post('/shorten', async (req, res) => {
 
     await url.save();
     
+    // Cache the new URL immediately (it might become popular)
+    urlCache.set(urlCode, url.toObject());
+    console.log(`${serverName}: Created and cached new URL ${urlCode}`);
+    
     // Add server info to response
     res.json({
       ...url.toObject(),
-      servedBy: serverName
+      servedBy: serverName,
+      cached: true
     });
 
   } catch (error) {

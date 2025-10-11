@@ -8,19 +8,20 @@ A scalable URL shortener application built with MongoDB, Express.js, React, and 
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
 │   Frontend      │    │  Load Balancer  │    │   Backend-1     │
 │   React App     │◄──►│   (Port 5000)   │◄──►│   (Port 5001)   │
-│  (Port 3000)    │    │                 │    │                 │
+│  (Port 3000)    │    │                 │    │  + LRU Cache    │
 └─────────────────┘    │  Round-Robin    │    ├─────────────────┤
                        │  Distribution   │    │   Backend-2     │
-                       │                 │◄──►│   (Port 5002)   │
-                       │                 │    │                 │
+                       │  + Cache Stats  │◄──►│   (Port 5002)   │
+                       │                 │    │  + LRU Cache    │
                        │                 │    ├─────────────────┤
                        │                 │    │   Backend-3     │
                        │                 │◄──►│   (Port 5003)   │
-                       └─────────────────┘    └─────────────────┘
-                                 │
+                       └─────────────────┘    │  + LRU Cache    │
+                                 │            └─────────────────┘
                        ┌─────────────────┐
                        │    MongoDB      │
                        │   Database      │
+                       │ (Shared Cache)  │
                        └─────────────────┘
 ```
 
@@ -28,12 +29,14 @@ A scalable URL shortener application built with MongoDB, Express.js, React, and 
 
 - **URL Shortening**: Convert long URLs into short, shareable links
 - **Load Balancing**: Automatic distribution of requests across multiple backend servers
+- **LRU Caching**: In-memory cache storing top 4 most accessed URLs for lightning-fast redirects
 - **High Availability**: Multiple backend instances ensure service reliability
-- **Real-time Monitoring**: Health checks and server status monitoring
+- **Real-time Monitoring**: Health checks, server status, and cache performance monitoring
 - **Click Analytics**: Track click counts and usage statistics
 - **Responsive Design**: Mobile-friendly user interface
 - **Copy to Clipboard**: Easy sharing functionality
 - **Server Identification**: See which backend server handled your request
+- **Cache Analytics**: Monitor cache hit rates, eviction policies, and cached content
 
 ## 📋 Prerequisites
 
@@ -122,12 +125,24 @@ If you prefer to start services manually:
 
 ## 📊 Monitoring & Health Checks
 
-- **Load Balancer Status**: `http://localhost:5000/status`
-- **Load Balancer Health**: `http://localhost:5000/health`
-- **Individual Backend Health**: 
-  - `http://localhost:5001/health`
-  - `http://localhost:5002/health`
-  - `http://localhost:5003/health`
+### Load Balancer Endpoints
+- **Status with Cache Overview**: `http://localhost:5000/status`
+- **Health Check**: `http://localhost:5000/health`
+- **Cache Overview All Servers**: `http://localhost:5000/cache/overview`
+
+### Individual Backend Server Monitoring
+- **Health Check**: `http://localhost:500X/health` (includes cache stats)
+- **Cache Statistics**: `http://localhost:500X/cache/stats`
+- **Cached Items**: `http://localhost:500X/cache/items`
+- **Clear Cache**: `DELETE http://localhost:500X/cache/clear`
+
+### Cache Performance Metrics
+Each backend server maintains independent LRU caches that track:
+- **Hit Rate**: Percentage of requests served from cache
+- **Miss Rate**: Percentage of requests requiring database lookup
+- **Evictions**: Number of URLs removed due to LRU policy
+- **Capacity**: Maximum 4 URLs per server cache
+- **Current Size**: Number of URLs currently cached
 
 ## 🛑 Stopping Services
 
@@ -217,6 +232,54 @@ The backend uses the following environment variables (configured in `backend/.en
 - **PowerShell/Batch Scripts** - Service management
 - **Multiple Process Management** - Horizontal scaling
 
+## � **LRU Caching System**
+
+### Cache Architecture
+Each backend server maintains an independent **Least Recently Used (LRU) cache** with the following characteristics:
+
+- **Capacity**: 4 URLs per server (total 12 URLs across 3 servers)
+- **Eviction Policy**: LRU - least recently accessed URLs are removed first
+- **Cache Scope**: URL redirections (GET /:code requests)
+- **Update Strategy**: Cache-aside pattern with write-through updates
+
+### Cache Behavior
+
+1. **Cache Hit**: URL found in cache
+   - ⚡ **Instant redirect** (no database query)
+   - Click count updated in database
+   - Cache entry moved to "most recently used" position
+
+2. **Cache Miss**: URL not in cache
+   - 🔍 **Database lookup** performed
+   - URL added to cache for future requests
+   - Click count updated and saved
+
+3. **Cache Eviction**: When cache is full (4 items)
+   - 🗑️ **Least recently used** URL is removed
+   - New URL takes its place
+   - Eviction logged for monitoring
+
+### Performance Benefits
+
+- **Faster Redirects**: Popular URLs served from memory
+- **Reduced Database Load**: Fewer MongoDB queries
+- **Better User Experience**: Sub-millisecond response times for cached URLs
+- **Automatic Optimization**: Most popular URLs naturally stay cached
+
+### Cache Statistics
+
+Monitor cache performance in real-time:
+```json
+{
+  "hitRate": "75.5%",
+  "missRate": "24.5%", 
+  "evictions": 12,
+  "capacity": 4,
+  "size": 4,
+  "totalRequests": 156
+}
+```
+
 ## 🔄 Load Balancing Strategy
 
 The load balancer uses a **Round-Robin** algorithm to distribute incoming requests evenly across all available backend servers:
@@ -225,14 +288,16 @@ The load balancer uses a **Round-Robin** algorithm to distribute incoming reques
 2. **Server selection** → Next server in rotation is chosen
 3. **Health check** → Verifies server is responsive
 4. **Proxy request** → Forwards request to selected backend
-5. **Response relay** → Returns backend response to client
-6. **Logging** → Records which server handled the request
+5. **Cache lookup** → Backend checks LRU cache first
+6. **Response relay** → Returns backend response to client
+7. **Logging** → Records which server handled the request
 
 ### Benefits:
 - **High Availability**: If one server fails, others continue serving
 - **Scalability**: Easy to add more backend servers
-- **Performance**: Load distribution prevents server overload
-- **Monitoring**: Real-time health status of all servers
+- **Performance**: Load distribution + caching prevents overload
+- **Monitoring**: Real-time health status and cache metrics
+- **Fault Tolerance**: Cache misses gracefully fallback to database
 
 ## 🐛 Troubleshooting
 
@@ -254,18 +319,45 @@ The load balancer uses a **Round-Robin** algorithm to distribute incoming reques
    - Verify backend servers are running
    - Check individual server health: `http://localhost:500X/health`
 
-4. **Frontend can't connect to API**
+4. **Poor cache performance**
+   - Monitor cache hit rates: `http://localhost:5000/cache/overview`
+   - Consider increasing cache capacity if hit rate is low
+   - Clear cache if needed: `DELETE http://localhost:500X/cache/clear`
+
+5. **Frontend can't connect to API**
    - Ensure load balancer is running on port 5000
    - Check browser console for CORS errors
 
 ## 📈 Performance Monitoring
 
-Monitor your application performance:
+Monitor your application performance with these key metrics:
 
+### Load Balancing Metrics
 - **Load Balancer Status**: Track which servers are healthy
 - **Request Distribution**: See which server handles each request
 - **Response Times**: Monitor via browser developer tools
 - **Server Logs**: Each server shows incoming requests
+
+### Cache Performance Metrics
+- **Overall Hit Rate**: Combined cache performance across all servers
+- **Individual Server Cache Stats**: Per-server cache efficiency
+- **Cache Eviction Patterns**: Monitor LRU eviction behavior
+- **Popular URLs**: See which URLs stay cached longest
+
+### Monitoring Commands
+```bash
+# View overall system status with cache metrics
+curl http://localhost:5000/status
+
+# View detailed cache overview
+curl http://localhost:5000/cache/overview
+
+# Check individual server cache
+curl http://localhost:5001/cache/stats
+
+# Monitor cache items on a server
+curl http://localhost:5001/cache/items
+```
 
 ## 🤝 Contributing
 
