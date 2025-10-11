@@ -5,16 +5,18 @@ const Url = require('./models/Url');
 require('dotenv').config();
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+// Allow PORT to be passed as command line argument
+const PORT = process.argv[2] || process.env.PORT || 5000;
+const SERVER_NAME = `Backend-Server-${PORT}`;
 
 // MongoDB connection
 mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/urlshortener', {
   useNewUrlParser: true,
   useUnifiedTopology: true
 }).then(() => {
-  console.log('Connected to MongoDB');
+  console.log(`${SERVER_NAME}: Connected to MongoDB`);
 }).catch((err) => {
-  console.error('MongoDB connection error:', err);
+  console.error(`${SERVER_NAME}: MongoDB connection error:`, err);
 });
 
 // Middleware
@@ -24,9 +26,23 @@ app.use(express.json());
 // Import routes
 const urlRoutes = require('./routes/url');
 
+// Health check endpoint for load balancer
+app.get('/health', (req, res) => {
+  res.json({ 
+    status: 'healthy', 
+    server: SERVER_NAME,
+    port: PORT,
+    timestamp: new Date().toISOString()
+  });
+});
+
 // Basic route for testing
 app.get('/', (req, res) => {
-  res.json({ message: 'URL Shortener API is running!' });
+  res.json({ 
+    message: 'URL Shortener API is running!',
+    server: SERVER_NAME,
+    port: PORT
+  });
 });
 
 // Use routes
@@ -55,7 +71,7 @@ app.get('/:code', async (req, res) => {
 
 // Start server
 app.listen(PORT, () => {
-  console.log(`Server is running on http://localhost:${PORT}`);
+  console.log(`🚀 ${SERVER_NAME} is running on http://localhost:${PORT}`);
 });
 
 module.exports = app;

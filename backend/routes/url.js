@@ -9,6 +9,8 @@ const router = express.Router();
 router.post('/shorten', async (req, res) => {
   const { originalUrl } = req.body;
   const baseUrl = process.env.BASE_URL || 'http://localhost:5000';
+  const serverPort = process.argv[2] || process.env.PORT || 5000;
+  const serverName = `Backend-Server-${serverPort}`;
 
   // Check if originalUrl is valid
   if (!originalUrl) {
@@ -20,7 +22,11 @@ router.post('/shorten', async (req, res) => {
     let url = await Url.findOne({ originalUrl });
 
     if (url) {
-      return res.json(url);
+      // Add server info to existing URL response
+      return res.json({
+        ...url.toObject(),
+        servedBy: serverName
+      });
     }
 
     // Generate URL code
@@ -35,11 +41,16 @@ router.post('/shorten', async (req, res) => {
     });
 
     await url.save();
-    res.json(url);
+    
+    // Add server info to response
+    res.json({
+      ...url.toObject(),
+      servedBy: serverName
+    });
 
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: 'Server error' });
+    res.status(500).json({ error: 'Server error', servedBy: serverName });
   }
 });
 
